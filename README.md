@@ -1,69 +1,171 @@
+# MyANN — a small, Keras-style deep-learning library on PyTorch
 
-## Project Title
-**Building a Custom ANN Class (MyANN) for Classification Tasks**
+A compact neural-network library for **tabular** classification and regression.
+You give it a CSV and a target column; it builds, trains, evaluates, saves, and
+serves predictions from a multi-layer perceptron. The training framework
+(layer building, mini-batch loop, early stopping, persistence) is implemented
+from PyTorch primitives rather than relying on a high-level API like Keras — the
+point is to show *how* the moving parts of model training fit together.
 
-## Project Description
-This project focuses on manually creating a flexible, reusable Artificial Neural Network (ANN) class called **MyANN**, designed to handle classification and regression tasks. The motivation behind this project is to deepen the understanding of how neural networks function internally — from input feature processing to final output prediction.
+![CI](https://github.com/amanda622/MyANN/actions/workflows/ci.yml/badge.svg)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-By avoiding high-level frameworks like Keras and instead using lower-level PyTorch components, this exercise simulates how a developer would build the underlying logic of a typical ANN model.
+> Add a live demo or write-up link here if you deploy/publish one.
 
+---
 
-## Files Included
+## What this project demonstrates
 
-- **myann.py**
-  - Defines the `MyANN` class.
-  - Includes dynamic network building based on hidden layers.
-  - Supports multiple activation functions, optimizers, and loss functions.
-  - Implements early stopping and training monitoring.
+| Skill | Where to look |
+| --- | --- |
+| **Deep-learning fundamentals** | `network.py` (dynamic MLP), `training.py` (mini-batch loop, early stopping) |
+| **PyTorch (`nn.Module`, optimizers, `DataLoader`)** | `network.py`, `training.py` |
+| **Clean architecture / separation of concerns** | one job per module — see the table below |
+| **A usable Python package + CLI** | `pyproject.toml` console script → `myann train` / `myann predict` |
+| **Reproducible ML (scaling, splits, seeds, persistence)** | `data.py`, `persistence.py` |
+| **Testing** | `tests/` — 25 tests: data, network, metrics, model, CLI |
+| **Packaging, Docker, CI** | `pyproject.toml`, `Dockerfile`, `.github/workflows/ci.yml` |
 
-- **demo.ipynb**
-  - Demonstrates the use of the `MyANN` class on the Iris dataset.
-  - Handles training, evaluation, visualization of learning curves, and model persistence.
+## Architecture
 
-- **iris.csv**
-  - Dataset used for training and evaluation.
-  - A classical dataset with 3 classes (Setosa, Versicolour, Virginica).
+The original project was a single 460-line class that did everything. This
+version splits that one job into focused modules, each independently testable:
 
+```
+            ┌─────────────┐
+   CSV  →   │   data.py   │  load, infer task, scale (train-only), split → Dataset
+            └──────┬──────┘
+                   ▼
+            ┌─────────────┐     ┌──────────────┐
+            │  model.py   │ ──► │  network.py  │  build_mlp() → MLP that emits logits
+            │  (MyANN)    │     └──────────────┘
+            │  the public │     ┌──────────────┐
+            │  estimator  │ ──► │ training.py  │  mini-batch loop + early stopping
+            └──────┬──────┘     └──────────────┘
+                   │            ┌──────────────┐
+                   ├──────────► │persistence.py│  save/load one .pt artifact
+                   │            └──────────────┘
+                   │            ┌──────────────┐
+                   └──────────► │ metrics.py / │  evaluation + (optional) plots
+                                │ plotting.py  │
+                                └──────────────┘
+```
 
-## Why Iris Dataset?
-The **Iris dataset** was chosen for this project because it is small, clean, and multi-class, which perfectly matches the project's goal to demonstrate:
-- Multi-class classification capability.
-- Visualization of loss and accuracy trends.
-- Full evaluation using classification reports (precision, recall, F1-score).
+| Module | Responsibility |
+| --- | --- |
+| `config.py` | `TrainConfig` dataclass — all hyperparameters as one value |
+| `data.py` | CSV → scaled, split, tensor-ready `Dataset`; task inference |
+| `network.py` | `build_mlp()` — dynamic layers/dropout, outputs **logits** |
+| `training.py` | `train()` — mini-batch loop, early stopping, history |
+| `model.py` | `MyANN` — the user-facing `fit`/`predict`/`evaluate`/`save`/`load` |
+| `metrics.py` | accuracy, RMSE, MAE, classification report |
+| `plotting.py` | loss/accuracy curves, residuals, scatter (matplotlib isolated here) |
+| `persistence.py` | save/load weights + scaler + encoder as one artifact |
+| `cli.py` | `myann train` / `myann predict` |
 
-Additionally, it trains quickly and showcases early stopping mechanisms effectively.
+## Quickstart
 
+> **Python note:** PyTorch publishes wheels for Python ≤ 3.13, so use a
+> **3.11–3.13** environment (the Docker image and CI use 3.12).
 
-## Key Features of MyANN Class
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
 
-- **Dynamic Layer Construction:** Supports any number of hidden layers and neurons.
-- **Dropout Support:** Allows inclusion of dropout layers by setting negative values in hidden_layer_sizes.
-- **Flexible Activation Functions:** `relu`, `sigmoid`, `tanh`, `softmax`.
-- **Loss Functions:** `categorical_crossentropy`, `binary_crossentropy`, `mse`.
-- **Optimizers:** `adam`, `sgd`, `rmsprop`.
-- **Early Stopping:** Monitors validation loss with customizable patience and monitoring modes.
-- **Model Saving and Loading:** Save models in .h5 format for future reuse.
-- **Visualization:** Plot training loss and validation loss trends; plot accuracy curves.
-- **Evaluation Metrics:** Generate detailed classification reports for classification tasks.
+### Library API
 
+```python
+from myann import MyANN, TrainConfig
 
-## Training Highlights
-- Batch size and number of epochs are customizable.
-- Verbosity settings allow adjusting training output detail.
-- Early stopping ensures prevention of overfitting.
+model = MyANN(TrainConfig(hidden_layer_sizes=(50, 25), epochs=300))
+model.fit("data/iris.csv", target="species")
 
+model.predict({"sepal_length": 5.1, "sepal_width": 3.5,
+               "petal_length": 1.4, "petal_width": 0.2})   # -> 'setosa'
+model.predict_proba({...})                                 # -> array of class probabilities
+model.evaluate()                                           # -> {'accuracy': 0.97}
+model.save("models/iris.pt")
+MyANN.load("models/iris.pt")
+```
 
-## Personal Reflections
-Working on this project made me appreciate how deep learning frameworks simplify the internal processes. Writing everything manually — including dynamic layer linking, early stopping mechanisms, loss tracking, and optimizer configuration — gave me a stronger intuition for what happens "behind the scenes" during model training.
+The task (classification vs. regression) is inferred from the target column, or
+you can force it with `fit(..., task="classification")`.
 
-If I were to extend this project further, I would aim to implement learning rate scheduling and model checkpointing to make MyANN even more production-ready.
+### Command line
 
+```bash
+# Classification
+myann train --data data/iris.csv --target species --out models/iris.pt
+myann predict --model models/iris.pt \
+  --input '{"sepal_length":5.1,"sepal_width":3.5,"petal_length":1.4,"petal_width":0.2}'
+# -> "setosa"
 
-> **"True understanding comes not from using powerful tools, but from recreating them piece by piece."**
+# Regression (synthetic dataset, regenerate with `python scripts/make_regression_data.py`)
+myann train --data data/regression.csv --target price --out models/reg.pt
+myann predict --model models/reg.pt --input '{"feature1":50.0,"feature2":50.0}'
+# -> ~300.0
+```
 
+Training writes the model artifact plus a sibling `*.metrics.json`.
 
-## How to Run
-1. Make sure `myann.py`, `iris.csv`, and `demo.ipynb` are in the same directory.
-2. Open `demo.ipynb` in VS Code or Jupyter Notebook.
-3. Run the cells sequentially to train the model and visualize the results.
+## Results
 
+Trained with defaults on the bundled datasets (held-out 20% validation):
+
+| Dataset | Task | Metric |
+| --- | --- | --- |
+| Iris | 3-class classification | **accuracy ≈ 0.97** |
+| `regression.csv` | regression | **RMSE ≈ 10.0**, MAE ≈ 7.6 |
+
+(The synthetic regression target is `3·f1 + 2·f2 + 50 + 𝒩(0, 10)`, so an RMSE
+near 10 means the model recovered the signal and is left only with the noise.)
+
+See [`notebooks/demo.ipynb`](notebooks/demo.ipynb) for both tasks with learning
+curves and diagnostic plots.
+
+## Testing
+
+```bash
+pytest          # 25 tests
+ruff check .    # lint
+```
+
+## Docker
+
+No web server or database here (this is a library + CLI, unlike my FastAPI
+projects), so there's no `docker-compose` — just a CLI image:
+
+```bash
+docker build -t myann:latest .
+docker run --rm myann:latest train --data data/iris.csv --target species --out /tmp/iris.pt
+```
+
+## Design notes (what changed from the original)
+
+This started as a school exercise (`legacy/ann.py`). Turning it into a library
+meant fixing real correctness issues, not just reorganizing files:
+
+- **Task auto-detection was broken for integer labels.** The check
+  `labels.dtype == 'int'` is never true (pandas reports `'int64'`), so
+  integer-coded classes were silently trained as a regression. Rewritten in
+  `data.py:infer_task`, with an explicit `task=` override and a test.
+- **`batch_size` was ignored** — the original ran full-batch gradient descent
+  every epoch. `training.py` now uses a real `DataLoader`.
+- **Double activation.** The network applied softmax/sigmoid *and* fed a
+  logit-expecting loss (`CrossEntropyLoss`/`BCEWithLogitsLoss`) on top. Now the
+  network emits **logits**; probabilities are produced only at predict time
+  (`predict_proba`).
+- **Data leakage.** The scaler was fit on the full dataset; it's now fit on the
+  training split only.
+- **Removed dead TensorFlow/Keras code** that saved an *unrelated* Keras model
+  instead of the trained PyTorch one. Replaced with real artifact save/load.
+
+**Possible next steps:** learning-rate scheduling, more layer types, and a
+deployable inference service.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
